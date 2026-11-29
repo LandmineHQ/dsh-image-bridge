@@ -448,8 +448,50 @@ registerHooks({ resolve(specifier, context, next) {
       await f.owner.dispose()
       assert.equal(await f.hasTool(), true)
       assert.equal((await f.ctx.llm.resolveModelInfo(A.provider, A.model)).inputModalities.includes('image'), true)
+      // The superseded generation must still produce the file notice after the reload.
+      const decision = { kind: 'enter', messages: [] }
+      const stepped = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, modelSelection: A, messages: [], signal: new AbortController().signal }, async () => decision)
+      assert.equal(stepped.messages.some(message => message.source?.kind === core.HANDLE_SOURCE), true)
     } finally { await second.dispose() }
     assert.deepEqual((await f.ctx.llm.resolveModelInfo(A.provider, A.model)).inputModalities, ['text'])
+  }))
+  await check('a leftover shared limit above the old default keeps its value until re-saved', () => using(async f => {
+    f.update({ maxTokens: 8192 })
+    assert.deepEqual(plugin.readConfig(f.config()).visionTokenLimits.map(item => item.maxTokens), [8192, 8192])
+    assert.equal((await f.ctx.llm.resolveModelInfo(A.provider, A.model)).inputModalities.includes('image'), true)
+  }))
+  await check('an unreadable capability still refuses image bytes for a bridged route', () => using(async f => {
+    f.header(A)
+    const remove = f.ctx.tools.register({
+      name: 'read_image', description: 'Boundary native reader.',
+      parameters: { type: 'object', properties: { file_path: { type: 'string' } }, required: ['file_path'] },
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => value?.content ?? [{ type: 'text', text: 'Native reader.' }] },
+      execute: async () => ({ content: [{ type: 'image', attachment: image }] }),
+    })
+    const tools = await f.admit()
+    f.controls.resolve = async route => { if (route.provider === A.provider && route.model === A.model) throw new Error('capability unavailable') }
+    try {
+      const result = await f.run('read_image', { file_path: path.join('attachments', 'objects', '7f', 'abc') }, { tools })
+      refused(result); assert.equal(result.error.info.code, 'IMAGE_UNSUPPORTED_MODEL')
+    } finally {
+      f.controls.resolve = null
+      try { tools.dispose() } catch {}
+      remove()
+    }
+  }))
+  await check('a native read_image success without image content passes through untouched', () => using(async f => {
+    f.header(A)
+    const remove = f.ctx.tools.register({
+      name: 'read_image', description: 'Boundary native reader.',
+      parameters: { type: 'object', properties: { file_path: { type: 'string' } }, required: ['file_path'] },
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => value?.content ?? [{ type: 'text', text: 'Native reader.' }] },
+      execute: async () => ({ content: [{ type: 'text', text: 'metadata only' }] }),
+    })
+    try {
+      const result = await f.run('read_image', { file_path: path.join('attachments', 'objects', '7f', 'abc') })
+      successful(result)
+      assert.match(result.content[0].text, /metadata only/)
+    } finally { remove() }
   }))
   console.log(JSON.stringify({ suite: 'DSH state-transition boundaries', passed: passed.length, failed: failed.length, cases: passed }, null, 2))
   if (failed.length) throw new Error(`${failed.length} boundary case(s) failed: ${failed.join('; ')}`)

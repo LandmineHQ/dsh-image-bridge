@@ -7,6 +7,8 @@ export const name = 'image-bridge'
 export const inject = ['llm']
 /** Marks the admission wrapper and carries the provider's own capability lookup. */
 const NATIVE_RESOLVE = Symbol.for('dsh-image-bridge.native-resolve')
+/** Holds the provider's own resolver on the service, immune to generation churn. */
+const NATIVE_BASE = Symbol.for('dsh-image-bridge.native-base')
 /** Holds the live generation for one context so a reload supersedes its predecessor. */
 const GENERATION = Symbol.for('dsh-image-bridge.generation')
 const route = () => z.object({ provider: z.string().min(1).required(), model: z.string().min(1).required() })
@@ -19,19 +21,26 @@ export const Config = z.object({
   visionTokenLimits: z.array(z.object({ vision: route().required(), maxTokens: z.number().step(1).min(1).max(1000000).required() }).required()).default(null)
     .description('Optional output token limit overrides keyed by exact vision provider/model; otherwise use the provider default or 4096.').volatile(),
   maxTokens: z.number().step(1).min(256).max(16384).default(null)
-    .description('Obsolete shared output limit; ignored and cleared on the next save.').volatile(),
+    .description('Legacy shared output limit; read until replaced by per-model limits, then cleared on save.').volatile(),
   timeoutMs: z.number().step(1).min(1000).max(300000).default(120000).description('Deadline for each vision request in milliseconds.').volatile(),
 })
 
 export function readConfig(config) {
   const values = Object.fromEntries(['enabled', 'connections', 'targets', 'vision', 'visionTokenLimits', 'maxTokens', 'timeoutMs'].map(field => [field, config[field].get()]))
   const connections = connectionsFor(values)
-  // The legacy global limit was the old shared default, not a per-model choice, so it
-  // is dropped rather than pinned onto every route; each model falls back to its
-  // provider default exactly as a freshly configured install does.
-  const visionTokenLimits = Array.isArray(values.visionTokenLimits)
+  // A legacy shared limit is carried over only when it differs from the old built-in
+  // default, which is what an untouched install holds; a value the user actually chose
+  // keeps its behavior. Per-model limits otherwise come from the provider default.
+  const legacyLimit = Number.isSafeInteger(values.maxTokens) && values.maxTokens >= 256 && values.maxTokens !== 4096
+  const declared = Array.isArray(values.visionTokenLimits)
     ? values.visionTokenLimits.map(item => ({ vision: { ...item.vision }, maxTokens: item.maxTokens }))
     : []
+  const visionTokenLimits = declared.length > 0
+    ? [...new Map(declared.map(item => [routeKey(item.vision), item])).values()]
+    : legacyLimit
+      ? [...new Map(connections.filter(connection => validRoute(connection?.vision)).map(connection => [routeKey(connection.vision), connection.vision])).values()]
+        .map(vision => ({ vision: { ...vision }, maxTokens: values.maxTokens }))
+      : []
   return {
     enabled: values.enabled,
     connections: connections.map(connection => ({ target: { ...connection.target }, vision: { ...connection.vision } })),
@@ -71,8 +80,11 @@ export function apply(ctx, config) {
     lifetime.abort(new Error('Image bridge was unloaded.'))
     await Promise.allSettled([...running])
   })
-  // The provider's own capability, unwrapped from any earlier bridge generation.
-  const resolveNative = (ctx.llm.resolveModelInfo[NATIVE_RESOLVE] ?? ctx.llm.resolveModelInfo).bind(ctx.llm)
+  // The provider's own capability. The base resolver is recorded once on the service so
+  // no later generation re-derives it from another bridge generation's wrapper.
+  const service = ctx.llm
+  service[NATIVE_BASE] ??= (service.resolveModelInfo[NATIVE_RESOLVE] ?? service.resolveModelInfo)
+  const resolveNative = service[NATIVE_BASE].bind(service)
   const nativeLlm = {
     resolveModelInfo: resolveNative,
     prepareCall: (...args) => ctx.llm.prepareCall(...args),
@@ -85,16 +97,15 @@ export function apply(ctx, config) {
   // resolver so a reloaded generation unwraps it instead of nesting inside it, and a
   // superseded wrapper stops claiming the capability.
   ctx.effect(() => {
-    const head = ctx.llm.resolveModelInfo
-    const base = head[NATIVE_RESOLVE] ?? head
+    const base = service[NATIVE_BASE]
     if (generation.current()) {
       const wrapped = async function (provider, model, signal) {
-        const info = await base.call(this ?? ctx.llm, provider, model, signal)
+        const info = await base.call(this ?? service, provider, model, signal)
         return generation.current() ? bridgedModalities(info, selectedRoute(readConfig(config), { provider, model })) : info
       }
       Object.defineProperty(wrapped, NATIVE_RESOLVE, { value: base })
-      ctx.llm.resolveModelInfo = wrapped
-      return () => { if (ctx.llm.resolveModelInfo === wrapped) ctx.llm.resolveModelInfo = base }
+      service.resolveModelInfo = wrapped
+      return () => { if (service.resolveModelInfo === wrapped) service.resolveModelInfo = base }
     }
     return () => {}
   })
@@ -172,15 +183,16 @@ export function apply(ctx, config) {
       if (!selectedRoute(values, selection)) return next()
       return track((async () => {
         const signal = AbortSignal.any([exec.signal, lifetime.signal])
-        const info = await abortable(() => resolveNative(selection.provider, selection.model, signal), signal).catch(error => {
-          if (signal.aborted) throw error
-          return undefined
-        })
+        // A bridged route is text-only by contract here, so an unreadable capability
+        // must not turn into permission to hand the model image bytes.
+        const info = await abortable(() => resolveNative(selection.provider, selection.model, signal), signal)
+          .catch(error => { if (signal.aborted) throw error; return undefined })
+        const textOnly = info === undefined || isTextOnly(info)
         const guidance = () => {
           const message = `This model cannot inspect an image through read_image. Call inspect_image with file_path ${JSON.stringify(exec.arguments.file_path)} and a question describing what you want the configured vision assistant to inspect.`
           return { isError: true, error: { message, info: { name: 'Error', code: 'IMAGE_UNSUPPORTED_MODEL' } }, content: [{ type: 'text', text: message }] }
         }
-        if (!isTextOnly(info)) return await abortable(next, signal)
+        if (!textOnly) return await abortable(next, signal)
         if (isImagePath(exec.arguments?.file_path)) return guidance()
         const result = await abortable(next, signal)
         if (result.isError) return result

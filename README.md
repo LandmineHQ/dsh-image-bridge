@@ -27,7 +27,7 @@ The selected main model can call:
 }
 ```
 
-Each call sends only the selected image and question to its connected vision provider; the rest of the conversation is not forwarded. Additional requests may incur provider charges. The answer is returned as a tool result. Images are not inspected automatically, and native `read_image` behavior is unchanged; for a bridged model it points to `inspect_image` instead of running.
+Each call sends only the selected image and question to its connected vision provider; the rest of the conversation is not forwarded. Additional requests may incur provider charges. The answer is returned as a tool result. Images are not inspected automatically. For a bridged model, `read_image` is answered with an `inspect_image` suggestion instead of image content: a recognized image path is refused before the native reader runs, while an ambiguous path such as an extensionless attachment object is read once and its image result is replaced by the same suggestion.
 
 Sending an image with a bridged text-only main model is admitted: DSH would otherwise refuse the prompt because the route declares no image input. The provider still never receives image bytes, because DSH projects them to a placeholder for that route and the bridge announces the file address.
 
