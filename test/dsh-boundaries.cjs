@@ -368,16 +368,10 @@ registerHooks({ resolve(specifier, context, next) {
   await check('unload releases the native read_image guidance hook without waiting on native I/O', () => using(async f => {
     f.header(A)
     const entered = deferred(), resume = deferred()
-    const remove = f.ctx.tools.register({
-      name: 'read_image', description: 'Boundary native fixture.',
-      parameters: { type: 'object', properties: { file_path: { type: 'string' } }, required: ['file_path'] },
-      output: { schema: { type: 'object', additionalProperties: true }, render: () => [{ type: 'text', text: 'Native fixture.' }] },
-      execute: async () => {
-        entered.resolve(); await resume.promise
-        return { isError: true, error: { message: 'Native fixture refusal.', info: { name: 'Error', code: 'IMAGE_UNSUPPORTED_MODEL' } }, content: [{ type: 'text', text: 'Native fixture refusal.' }] }
-      },
-    })
-    const operation = f.run('read_image', { file_path: 'fixture.png' })
+    const tools = await f.admit()
+    // The capability lookup hangs after admission, so the hook must still settle on unload.
+    f.controls.resolve = async route => { if (route.provider === A.provider && route.model === A.model) { entered.resolve(); await resume.promise } }
+    const operation = f.run('read_image', { file_path: path.resolve('fixture.png') }, { tools })
     let unload
     try {
       await entered.promise
@@ -386,7 +380,11 @@ registerHooks({ resolve(specifier, context, next) {
       const result = await deadline(operation, 250)
       refused(result); assert.match(result.error.message, /unloaded/)
       assert.equal(f.requests.length, 0)
-    } finally { resume.resolve(); await operation; if (unload) await unload; remove() }
+    } finally {
+      resume.resolve(); await operation
+      try { tools.dispose() } catch {}
+      if (unload) await unload
+    }
   }))
   await check('historical image paths survive filesystem remapping without reading a same-named local file', () => using(async f => {
     f.header(A)
@@ -402,6 +400,24 @@ registerHooks({ resolve(specifier, context, next) {
     assert.equal(f.counts.fs, 0)
     assert.deepEqual(f.stages, [])
     assert.equal(result.value.request.attachment.attachmentId, image.attachmentId)
+  }))
+  await check('a bridged text-only model admits image prompts and keeps its native capability', () => using(async f => {
+    f.header(A)
+    const admitted = await f.ctx.llm.resolveModelInfo(A.provider, A.model)
+    assert.equal(admitted.inputModalities.includes('image'), true)
+    // The bridge's own gate still treats the provider capability as text-only.
+    assert.equal(await f.hasTool(), true)
+    const untouched = await f.ctx.llm.resolveModelInfo(U.provider, U.model)
+    assert.deepEqual(untouched.inputModalities, ['text'])
+    const refusal = await f.run('read_image', { file_path: path.resolve('bridged-fixture.png') })
+    refused(refusal)
+    assert.equal(refusal.error.info.code, 'IMAGE_UNSUPPORTED_MODEL')
+    assert.match(refusal.error.message, /inspect_image/)
+    assert.equal(f.requests.length, 0)
+    f.update({ connections: [] })
+    const disconnected = await f.ctx.llm.resolveModelInfo(A.provider, A.model)
+    assert.deepEqual(disconnected.inputModalities, ['text'])
+    assert.equal(await f.hasTool(), false)
   }))
   console.log(JSON.stringify({ suite: 'DSH state-transition boundaries', passed: passed.length, failed: failed.length, cases: passed }, null, 2))
   if (failed.length) throw new Error(`${failed.length} boundary case(s) failed: ${failed.join('; ')}`)

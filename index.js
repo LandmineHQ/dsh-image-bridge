@@ -1,6 +1,6 @@
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import { bridgeStep, modelCatalog, CATALOG_PATH, routeKey, validRoute, selectedRoute, connectionsFor, visionFor, isTextOnly, askImage, inspectionContent, abortable } from './bridge.js'
+import { bridgeStep, modelCatalog, CATALOG_PATH, routeKey, validRoute, selectedRoute, connectionsFor, visionFor, isTextOnly, askImage, inspectionContent, abortable, bridgedModalities, isImagePath } from './bridge.js'
 import { loadInspectionImage } from './read-image.js'
 
 export const name = 'image-bridge'
@@ -48,12 +48,32 @@ export function apply(ctx, config) {
     lifetime.abort(new Error('Image bridge was unloaded.'))
     await Promise.allSettled([...running])
   })
+  // The provider's own capability, captured before the admission override below.
+  const resolveNative = ctx.llm.resolveModelInfo.bind(ctx.llm)
+  const nativeLlm = {
+    resolveModelInfo: resolveNative,
+    prepareCall: (...args) => ctx.llm.prepareCall(...args),
+    listProviders: (...args) => ctx.llm.listProviders(...args),
+    listModels: (...args) => ctx.llm.listModels(...args),
+  }
+  // DSH refuses an image prompt unless the routed model declares image input, so a
+  // bridged text-only route must report that capability here while dispatch keeps
+  // projecting the image to text for the real adapter.
+  ctx.effect(() => {
+    const original = ctx.llm.resolveModelInfo
+    const wrapped = async function (provider, model, signal) {
+      const info = await original.call(this, provider, model, signal)
+      return bridgedModalities(info, selectedRoute(readConfig(config), { provider, model }))
+    }
+    ctx.llm.resolveModelInfo = wrapped
+    return () => { if (ctx.llm.resolveModelInfo === wrapped) ctx.llm.resolveModelInfo = original }
+  })
   const accessFor = agent => attachment => {
     const attachments = agent.ctx.get('attachments') ?? ctx.get('attachments')
     const fs = agent.ctx.get('fs') ?? ctx.get('fs')
     return attachments && fs ? resolveImageAttachmentAccess(attachments, path => fs.processPathFromHostPath(path), attachment) : undefined
   }
-  ctx.on('agent/pre-step', (payload, next) => track(bridgeStep(ctx.llm, readConfig(config), {
+  ctx.on('agent/pre-step', (payload, next) => track(bridgeStep(nativeLlm, readConfig(config), {
     ...payload, signal: AbortSignal.any([payload.signal, lifetime.signal]),
   }, next, createUserMessage, accessFor(payload.agent))))
 
@@ -62,7 +82,7 @@ export function apply(ctx, config) {
     const active = ({ modelSelection, signal, values = readConfig(config) }) => track((async () => {
       if (!selectedRoute(values, modelSelection)) return false
       const combined = AbortSignal.any([signal, lifetime.signal])
-      return isTextOnly(await abortable(() => ctx.llm.resolveModelInfo(modelSelection.provider, modelSelection.model, combined), combined))
+      return isTextOnly(await abortable(() => resolveNative(modelSelection.provider, modelSelection.model, combined), combined))
     })())
     const inspect = (args, exec) => track((async () => {
       const values = readConfig(config)
@@ -79,7 +99,7 @@ export function apply(ctx, config) {
       const directory = exec.agent.ctx.get('workingDirectory') ?? scope.workingDirectory
       const loaded = await loadInspectionImage(fs, attachments, directory, { ...exec, arguments: args, signal }, accessFor(exec.agent))
       if (loaded.target) scope.emit('fs/observed', loaded.target, { kind: 'present', version: loaded.version }, exec)
-      const reply = await askImage(ctx.llm, loaded.attachment, { ...values, vision }, { question: args.question, sessionId: exec.agent.id, signal })
+      const reply = await askImage(nativeLlm, loaded.attachment, { ...values, vision }, { question: args.question, sessionId: exec.agent.id, signal })
       signal.throwIfAborted()
       return { ...reply, path: loaded.path }
     })())
@@ -110,15 +130,25 @@ export function apply(ctx, config) {
       presentCall: args => ({ card: 'generic', title: 'Inspect image', kind: 'read', locations: [{ path: args.file_path }] }),
     }, { when: active }))
 
-    // Keep the native tool's contract. Its text-only refusal points to the explicit consultation tool.
+    // Keep the native tool's contract. A bridged text-only route is refused here,
+    // before the native reader runs, because the bridge owns image inspection.
     scope.on('tools/execute', (exec, next) => {
-      if (exec.name !== 'read_image' || !exec.agent || !selectedRoute(readConfig(config), selectionFor(exec.agent))) return next()
+      if (exec.name !== 'read_image' || !exec.agent || !isImagePath(exec.arguments?.file_path)) return next()
+      const values = readConfig(config)
+      const selection = selectionFor(exec.agent)
+      if (!selectedRoute(values, selection)) return next()
       return track((async () => {
         const signal = AbortSignal.any([exec.signal, lifetime.signal])
-        const result = await abortable(next, signal)
-        if (!result.isError || result.error.info?.code !== 'IMAGE_UNSUPPORTED_MODEL') return result
         const message = `This model cannot inspect an image through read_image. Call inspect_image with file_path ${JSON.stringify(exec.arguments.file_path)} and a question describing what you want the configured vision assistant to inspect.`
-        return { ...result, error: { ...result.error, message }, content: [{ type: 'text', text: message }] }
+        const refusal = { isError: true, error: { message, info: { name: 'Error', code: 'IMAGE_UNSUPPORTED_MODEL' } }, content: [{ type: 'text', text: message }] }
+        try {
+          const info = await abortable(() => resolveNative(selection.provider, selection.model, signal), signal)
+          if (!isTextOnly(info)) return await abortable(next, signal)
+        } catch (error) {
+          if (signal.aborted) throw error
+          return refusal
+        }
+        return refusal
       })())
     })
   })
@@ -129,7 +159,7 @@ export function apply(ctx, config) {
       fetch: request => track((async () => {
         const signal = AbortSignal.any([request.signal, lifetime.signal, AbortSignal.timeout(30000)])
         try {
-          return Response.json(await modelCatalog(ctx.llm, signal), { headers: { 'Cache-Control': 'no-store' } })
+          return Response.json(await modelCatalog(nativeLlm, signal), { headers: { 'Cache-Control': 'no-store' } })
         } catch {
           return Response.json({ error: 'The model catalog could not be loaded. Refresh and try again.' }, { status: 503 })
         }
@@ -168,7 +198,7 @@ export function apply(ctx, config) {
       },
       async execute(args, exec) {
         const signal = AbortSignal.any([exec.signal, lifetime.signal, AbortSignal.timeout(30000)])
-        if (args.action === 'catalog') return await modelCatalog(ctx.llm, signal)
+        if (args.action === 'catalog') return await modelCatalog(nativeLlm, signal)
         const descriptor = () => scope.settings.describe().find(item => item.ns === 'image-bridge')
         if (args.action === 'configure') {
           if (!args.settings || Object.keys(args.settings).length === 0) throw new Error('Supply at least one configuration field.')
@@ -196,7 +226,7 @@ export function apply(ctx, config) {
               if (targets.has(key)) throw new Error('Each main model can have only one vision bridge. Replace its connection instead of adding a second one.')
               targets.add(key)
             }
-            const catalog = await modelCatalog(ctx.llm, signal)
+            const catalog = await modelCatalog(nativeLlm, signal)
             if (connections.some(connection => !catalog.targets.some(candidate => routeKey(candidate) === routeKey(connection.target)))) {
               throw new Error('Connection targets must be currently available models with text-only input.')
             }

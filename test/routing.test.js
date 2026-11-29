@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { connectionsFor, routeKey, selectedRoute, visionFor, visionTokenLimit } from '../bridge.js'
+import { connectionsFor, routeKey, selectedRoute, visionFor, visionTokenLimit, bridgedModalities, isImagePath } from '../bridge.js'
 
 const route = (provider, model) => ({ provider, model })
 const edge = (targetProvider, targetModel, visionProvider, visionModel) => ({
@@ -24,6 +24,24 @@ test('token overrides are keyed by exact provider and model', () => {
   assert.equal(visionTokenLimit(settings, route('v1', 'reader'), 8192), 2000)
   assert.equal(visionTokenLimit(settings, route('v2', 'reader'), 8192), 8192)
   assert.equal(visionTokenLimit(settings, route('v1', 'other'), 8192), 8192)
+})
+
+test('only image-looking paths take the bridge guidance for read_image', () => {
+  for (const path of ['a.png', 'A.JPG', 'b.jpeg', 'c.webp', 'd.gif', '/tmp/e.png?v=2']) assert.equal(isImagePath(path), true, path)
+  for (const path of ['a.pdf', 'notes.txt', 'image', undefined, 7, 'png']) assert.equal(isImagePath(path), false, String(path))
+})
+
+test('a bridged text-only route reports image input for prompt admission only', () => {
+  const textOnly = { inputModalities: ['text'] }
+  const bridged = bridgedModalities(textOnly, true)
+  assert.deepEqual(bridged.inputModalities, ['text', 'image'])
+  assert.deepEqual(textOnly.inputModalities, ['text'])
+  assert.equal(bridgedModalities(textOnly, false), textOnly)
+  const native = { inputModalities: ['text', 'image'] }
+  assert.equal(bridgedModalities(native, true), native)
+  const unknown = { inputModalities: undefined }
+  assert.equal(bridgedModalities(unknown, true), unknown)
+  assert.deepEqual(bridgedModalities({ inputModalities: ['image'] }, true).inputModalities, ['image'])
 })
 
 test('routes each exact target to its own vision endpoint across providers and models', () => {

@@ -839,7 +839,7 @@ window.__ModuleLoader__.load({
                 catalog = { status, error: error instanceof Error ? error.message : String(error) }
               }
               return {
-                version: '1.2.2', catalogUrl: `${url.protocol}//${url.host}${url.pathname}`,
+                version: '1.2.3', catalogUrl: `${url.protocol}//${url.host}${url.pathname}`,
                 form: { status: state.status, writable: state.writable, revision: state.revision ?? null }, catalog,
                 mounted: {
                   blueprints: document.querySelectorAll('[data-image-bridge-blueprint]').length,

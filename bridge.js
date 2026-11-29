@@ -29,6 +29,21 @@ export function visionFor(config, selection) {
 
 export const selectedRoute = (config, selection) => config.enabled === true && visionFor(config, selection) !== undefined
 
+export const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif']
+export const isImagePath = path => typeof path === 'string'
+  && IMAGE_EXTENSIONS.some(extension => path.toLowerCase().split(/[?#]/)[0].endsWith(extension))
+
+/**
+ * DSH admits an image prompt only when the routed model declares image input.
+ * A bridged text-only route accepts images for admission because the bridge
+ * replaces them with a handle notice; unknown modalities stay unknown, and a
+ * route that already declares image input is returned unchanged.
+ */
+export function bridgedModalities(info, bridged) {
+  if (!bridged || info?.inputModalities === undefined || info.inputModalities.includes('image')) return info
+  return { ...info, inputModalities: [...info.inputModalities, 'image'] }
+}
+
 /** Stop waiting on cancellation, while still observing a dependency's eventual rejection. */
 export function abortable(operation, signal) {
   return new Promise((resolve, reject) => {
