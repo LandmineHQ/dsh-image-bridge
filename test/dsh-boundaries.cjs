@@ -409,15 +409,47 @@ registerHooks({ resolve(specifier, context, next) {
     assert.equal(await f.hasTool(), true)
     const untouched = await f.ctx.llm.resolveModelInfo(U.provider, U.model)
     assert.deepEqual(untouched.inputModalities, ['text'])
-    const refusal = await f.run('read_image', { file_path: path.resolve('bridged-fixture.png') })
-    refused(refusal)
-    assert.equal(refusal.error.info.code, 'IMAGE_UNSUPPORTED_MODEL')
-    assert.match(refusal.error.message, /inspect_image/)
-    assert.equal(f.requests.length, 0)
     f.update({ connections: [] })
     const disconnected = await f.ctx.llm.resolveModelInfo(A.provider, A.model)
     assert.deepEqual(disconnected.inputModalities, ['text'])
     assert.equal(await f.hasTool(), false)
+  }))
+  await check('read_image hands a bridged route to inspect_image, including extensionless attachment paths', () => using(async f => {
+    f.header(A)
+    const remove = f.ctx.tools.register({
+      name: 'read_image', description: 'Boundary native reader.',
+      parameters: { type: 'object', properties: { file_path: { type: 'string' } }, required: ['file_path'] },
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => value?.content ?? [{ type: 'text', text: 'Native reader.' }] },
+      execute: async args => {
+        if (/[.](png|jpe?g|webp|gif)$/i.test(args.file_path) || args.file_path.includes('objects')) return { content: [{ type: 'image', attachment: image }] }
+        throw new Error('unsupported format')
+      },
+    })
+    try {
+      const extensionless = await f.run('read_image', { file_path: path.join('attachments', 'objects', '7f', 'abc') })
+      refused(extensionless)
+      assert.equal(extensionless.error.info.code, 'IMAGE_UNSUPPORTED_MODEL')
+      assert.match(extensionless.error.message, /inspect_image/)
+      const pdf = await f.run('read_image', { file_path: path.resolve('notes.pdf') })
+      refused(pdf); assert.match(pdf.error.message, /unsupported format/)
+      const nativeAgent = f.makeAgent('native-reader')
+      f.header(N, nativeAgent)
+      const direct = await f.run('read_image', { file_path: path.join('attachments', 'objects', '7f', 'abc') }, { agent: nativeAgent })
+      successful(direct)
+      assert.equal(direct.content.some(block => block.type === 'image'), true)
+    } finally { remove() }
+  }))
+  await check('a reloaded generation unwraps the admission override instead of nesting it', () => using(async f => {
+    f.header(A)
+    const reloaded = await import(pathToFileURL(path.resolve(__dirname, '..', 'index.js')).href + '?generation=2')
+    const second = await f.ctx.plugin(reloaded, clone(initial))
+    try {
+      assert.equal((await f.ctx.llm.resolveModelInfo(A.provider, A.model)).inputModalities.includes('image'), true)
+      await f.owner.dispose()
+      assert.equal(await f.hasTool(), true)
+      assert.equal((await f.ctx.llm.resolveModelInfo(A.provider, A.model)).inputModalities.includes('image'), true)
+    } finally { await second.dispose() }
+    assert.deepEqual((await f.ctx.llm.resolveModelInfo(A.provider, A.model)).inputModalities, ['text'])
   }))
   console.log(JSON.stringify({ suite: 'DSH state-transition boundaries', passed: passed.length, failed: failed.length, cases: passed }, null, 2))
   if (failed.length) throw new Error(`${failed.length} boundary case(s) failed: ${failed.join('; ')}`)
