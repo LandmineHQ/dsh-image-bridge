@@ -1,9 +1,9 @@
-# 图片桥接边界检查报告（1.2.6）
+# 图片桥接边界检查报告（1.2.7）
 
 ## 结果
 
 - 行为回归：49/49 通过（`bridge.test.js`、`read-image.test.js`、`routing.test.js`、`state-boundaries.test.js`）。
-- 当前 DSH 状态转换集成：35/35 通过（`test/dsh-boundaries.cjs`）。
+- 当前 DSH 状态转换集成：36/36 通过（`test/dsh-boundaries.cjs`）。
 - 当前 DSH 端到端工具集成通过（`test/dsh-runtime.cjs`）：上传图片不自动触发视觉请求；主模型显式调用 `inspect_image` 后由关联视觉模型回答，答案作为工具结果进入会话历史；视觉请求的输出上限按视觉模型取值（provider 默认 8192、显式覆盖 2048 均按预期生效）。
 - 跨会话附件伪造引用、无效映射、文件权限拒绝、后置策略拒绝均不会触发视觉读取/请求。
 

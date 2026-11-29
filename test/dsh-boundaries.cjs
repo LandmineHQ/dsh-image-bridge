@@ -493,6 +493,20 @@ registerHooks({ resolve(specifier, context, next) {
       assert.match(result.content[0].text, /metadata only/)
     } finally { remove() }
   }))
+  await check('a poisoned recorded resolver is replaced instead of hiding the tool', () => using(async f => {
+    f.header(A)
+    const service = f.ctx.llm
+    const base = service.resolveModelInfo
+    const poisoned = async (provider, model, signal) => ({ ...(await base.call(service, provider, model, signal)), inputModalities: ['text', 'image'] })
+    Object.defineProperty(poisoned, Symbol.for('dsh-image-bridge.native-resolve'), { value: base })
+    service[Symbol.for('dsh-image-bridge.native-base')] = poisoned
+    const reloaded = await import(pathToFileURL(path.resolve(__dirname, '..', 'index.js')).href + '?generation=3')
+    const fiber = await f.ctx.plugin(reloaded, clone(initial))
+    try {
+      assert.equal(await f.hasTool(), true)
+      assert.deepEqual((await f.ctx.llm.resolveModelInfo(A.provider, A.model)).inputModalities, ['text', 'image'])
+    } finally { await fiber.dispose() }
+  }))
   console.log(JSON.stringify({ suite: 'DSH state-transition boundaries', passed: passed.length, failed: failed.length, cases: passed }, null, 2))
   if (failed.length) throw new Error(`${failed.length} boundary case(s) failed: ${failed.join('; ')}`)
 })().catch(error => { console.error(error); process.exitCode = 1 })

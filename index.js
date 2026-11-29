@@ -80,10 +80,17 @@ export function apply(ctx, config) {
     lifetime.abort(new Error('Image bridge was unloaded.'))
     await Promise.allSettled([...running])
   })
-  // The provider's own capability. The base resolver is recorded once on the service so
-  // no later generation re-derives it from another bridge generation's wrapper.
+  // The provider's own capability. A recorded value that is itself a bridge wrapper is
+  // replaced, so a base poisoned by an earlier generation cannot persist in the process.
   const service = ctx.llm
-  service[NATIVE_BASE] ??= (service.resolveModelInfo[NATIVE_RESOLVE] ?? service.resolveModelInfo)
+  const unwrap = start => {
+    const seen = new Set()
+    let current = start
+    while (current && current[NATIVE_RESOLVE] && !seen.has(current)) { seen.add(current); current = current[NATIVE_RESOLVE] }
+    return current
+  }
+  const recorded = service[NATIVE_BASE]
+  if (!recorded || recorded[NATIVE_RESOLVE]) service[NATIVE_BASE] = unwrap(service.resolveModelInfo)
   const resolveNative = service[NATIVE_BASE].bind(service)
   const nativeLlm = {
     resolveModelInfo: resolveNative,
