@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Image bridge",
+    "description": "Wire each text-only main model to its own vision assistant in a blueprint. Open Plugins → Image bridge, drag a port from a main model without image input on the left to an image-capable model on the right, then Save. The row's Configure control opens the same blueprint. Each main model has one bridge, and multiple main models can share a vision model. Reconnecting replaces the old wire; disconnecting removes the mapping. Each vision model card has its own output-token control; unset cards use the provider's configured output limit, or 4096 when none is set. Legacy shared settings are read as connections. Only explicit inspect_image(file_path, question) calls request the connected vision model. Each call sends that image and question and may incur charges. Uploading an image does not start inspection; answers remain conversation tool results."
+  }
+}
