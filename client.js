@@ -230,9 +230,7 @@ window.__ModuleLoader__.load({
       const visionTokenLimits = Array.isArray(config.visionTokenLimits)
         ? config.visionTokenLimits.filter(item => item && isRef(item.vision) && Number.isSafeInteger(item.maxTokens) && item.maxTokens > 0)
           .map(item => ({ vision: refOf(item.vision), maxTokens: item.maxTokens }))
-        : Number.isSafeInteger(config.maxTokens) && config.maxTokens >= 256
-          ? uniqueRefs(connections.map(item => item.vision)).map(vision => ({ vision, maxTokens: config.maxTokens }))
-          : []
+        : []
       return {
         enabled: typeof config.enabled === 'boolean' ? config.enabled : true,
         connections,
@@ -839,7 +837,7 @@ window.__ModuleLoader__.load({
                 catalog = { status, error: error instanceof Error ? error.message : String(error) }
               }
               return {
-                version: '1.2.3', catalogUrl: `${url.protocol}//${url.host}${url.pathname}`,
+                version: '1.2.4', catalogUrl: `${url.protocol}//${url.host}${url.pathname}`,
                 form: { status: state.status, writable: state.writable, revision: state.revision ?? null }, catalog,
                 mounted: {
                   blueprints: document.querySelectorAll('[data-image-bridge-blueprint]').length,

@@ -12,7 +12,7 @@ In DSH, open **Plugins → Add plugin** and select this directory. Open **Image 
 4. Optionally set the output-token limit per vision model: use **Configure output tokens** on the model card. The card summary shows whether the limit is a custom value, the provider default, or the 4096 fallback.
 5. Save the blueprint. Use **Disconnect** to remove a route.
 
-The directory lists only models with confirmed modalities: text-only models on the left and image-capable models on the right. Models with unknown capabilities are not offered. Unavailable saved routes remain until explicitly disconnected. Older shared-route settings are read as blueprint connections and as per-model token limits; saving the blueprint migrates them.
+The directory lists only models with confirmed modalities: text-only models on the left and image-capable models on the right. Models with unknown capabilities are not offered. Unavailable saved routes remain until explicitly disconnected. Older shared-route settings are read as blueprint connections; an obsolete shared token limit is ignored and cleared on the next save.
 
 Each vision model has at most one output-token setting, shared by every main model connected to it. Leaving it unset uses the output limit configured for that model in its provider, and 4096 when the provider declares none. A provider limit that cannot be read is shown as unverified and falls back to 4096 until the directory refreshes.
 

@@ -15,19 +15,19 @@ export const Config = z.object({
   visionTokenLimits: z.array(z.object({ vision: route().required(), maxTokens: z.number().step(1).min(1).max(1000000).required() }).required()).default(null)
     .description('Optional output token limit overrides keyed by exact vision provider/model; otherwise use the provider default or 4096.').volatile(),
   maxTokens: z.number().step(1).min(256).max(16384).default(null)
-    .description('Legacy shared output token limit, migrated to existing vision routes.').volatile(),
+    .description('Obsolete shared output limit; ignored and cleared on the next save.').volatile(),
   timeoutMs: z.number().step(1).min(1000).max(300000).default(120000).description('Deadline for each vision request in milliseconds.').volatile(),
 })
 
 export function readConfig(config) {
   const values = Object.fromEntries(['enabled', 'connections', 'targets', 'vision', 'visionTokenLimits', 'maxTokens', 'timeoutMs'].map(field => [field, config[field].get()]))
   const connections = connectionsFor(values)
+  // The legacy global limit was the old shared default, not a per-model choice, so it
+  // is dropped rather than pinned onto every route; each model falls back to its
+  // provider default exactly as a freshly configured install does.
   const visionTokenLimits = Array.isArray(values.visionTokenLimits)
     ? values.visionTokenLimits.map(item => ({ vision: { ...item.vision }, maxTokens: item.maxTokens }))
-    : Number.isSafeInteger(values.maxTokens) && values.maxTokens >= 256
-      ? [...new Map(connections.filter(connection => validRoute(connection?.vision)).map(connection => [routeKey(connection.vision), connection.vision])).values()]
-        .map(vision => ({ vision: { ...vision }, maxTokens: values.maxTokens }))
-      : []
+    : []
   return {
     enabled: values.enabled,
     connections: connections.map(connection => ({ target: { ...connection.target }, vision: { ...connection.vision } })),

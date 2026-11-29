@@ -47,7 +47,7 @@ registerHooks({ resolve(specifier, context, next) {
   const migratedTokens = plugin.readConfig(plugin.Config({
     targets: [{ provider: 'fixture', model: 'text' }], vision: { provider: 'fixture', model: 'vision' }, maxTokens: 8192,
   }))
-  assert.deepEqual(migratedTokens.visionTokenLimits, [{ vision: { provider: 'fixture', model: 'vision' }, maxTokens: 8192 }])
+  assert.deepEqual(migratedTokens.visionTokenLimits, [])
 
   const ctx = new Context()
   const storedConfig = { targets: [{ provider: 'legacy', model: 'text' }], vision: { provider: 'legacy', model: 'vision' }, connections: null }
