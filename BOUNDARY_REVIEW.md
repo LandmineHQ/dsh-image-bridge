@@ -25,6 +25,8 @@
 ## 已知限制
 
 - DSH 的 `attachments.saveImage` 没有取消参数，忽略 signal 的底层文件/提供方操作也可能在桥接停止等待后继续运行。桥接不会继续处理或发送该结果，并会接住其晚到拒绝；不能保证外部后端操作被强制终止。
+- 图片提示准入通过包装 `llm.resolveModelInfo` 实现：DSH 未提供准入 waterfall，因此这是当前唯一可在 Host 侧影响该判断的位置。包装只对已连线且原生声明为纯文本的路由补报 `image`，卸载时还原；若其他插件也包装该方法，回退顺序遵循注册顺序。
+- 准入验证覆盖到该判断实际读取的返回值（`resolveModelInfo(...).inputModalities` 含 `image`），未启动完整 `SessionCommands.prompt` 远程调用链路。
 - 当前环境的 Chrome DevTools 不可连接，因此没有完成实际浏览器绘制、拖放和响应式布局验收。
 
 ## 复跑方式
