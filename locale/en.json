@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Image bridge",
-    "description": "Connects text-only main models to a vision model so they can inspect images on demand. Drag from a main model port to a vision model port below and save; each main model keeps one route and several may share the same vision model. The provider of the main model never receives image bytes, and only an explicit inspect_image call reaches the vision model, so each inspection sends that image plus its question and may incur charges. Unset output limits follow the vision provider's configured maximum, or 4096 when it declares none.",
+    "description": "Connects text-only main models to a vision model so they can inspect images on demand. Under Plugins → Image bridge, drag from a main model port to a vision model port and save; each main model keeps one route, and several may share one vision model. The main model's provider never receives image bytes, and only an explicit inspect_image call reaches the vision model, so each inspection sends that image with its question, may incur charges, and uses the vision provider's configured output limit when none is set (4096 otherwise).",
     "detail": "docs/DETAIL.md"
   }
 }
