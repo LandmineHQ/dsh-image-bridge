@@ -183,9 +183,10 @@ registerHooks({ resolve(specifier, context, next) {
     const helper = requests.find(request => request.model === 'vision')
     assert.equal(helper.maxTokens, 8192)
     assert.equal(helper.messages.length, 1)
-    assert.equal(helper.messages[0].content[1].type, 'image')
-    assert.match(helper.messages[0].content[0].text, /What exact error text is visible\?/)
-    assert.doesNotMatch(helper.messages[0].content[0].text, /Check this screenshot/)
+    assert.equal(helper.messages[0].content[0].type, 'image')
+    const helperText = helper.messages[0].content.find(part => part.type === 'text').text
+    assert.match(helperText, /What exact error text is visible\?/)
+    assert.doesNotMatch(helperText, /Check this screenshot/)
     assert.equal(helper.tools, undefined)
     const toolMessage = createToolResultMessage({ callId: mainCall.id, content: inspected.content, isError: false })
     agent.session.append('tool/result', { turn: 1, step: 1, message: toolMessage, meta: inspected.meta }, { surfaceOp: 'append' })
@@ -205,7 +206,7 @@ registerHooks({ resolve(specifier, context, next) {
     assert.equal(followUp.isError, false)
     assert.equal(followUp.additionalContexts?.length ?? 0, 0)
     assert.equal(countVision(), 2)
-    assert.match(requests.at(-1).messages[0].content[0].text, /Where is that message positioned/)
+    assert.match(requests.at(-1).messages[0].content.find(part => part.type === 'text').text, /Where is that message positioned/)
 
     const otherRoute = { provider: 'fixture', model: 'text2' }
     const secondInspection = await run('inspect_image', { file_path: storedPath, question: 'What color is the label?' }, otherRoute)
@@ -216,7 +217,7 @@ registerHooks({ resolve(specifier, context, next) {
     const secondHelper = requests.find(request => request.model === 'vision2')
     assert.equal(secondHelper.maxTokens, 2048)
     assert.equal(secondHelper.messages.length, 1)
-    assert.match(secondHelper.messages[0].content[0].text, /What color is the label\?/)
+    assert.match(secondHelper.messages[0].content.find(part => part.type === 'text').text, /What color is the label\?/)
     assert.doesNotMatch(JSON.stringify(secondHelper.messages), /HELLO 42|previous question|Check this screenshot/)
     const secondToolMessage = createToolResultMessage({ callId: 'second-route-inspection', content: secondInspection.content, isError: false })
     agent.session.append('tool/result', { turn: 1, step: 2, message: secondToolMessage, meta: secondInspection.meta }, { surfaceOp: 'append' })

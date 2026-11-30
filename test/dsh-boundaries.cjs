@@ -221,7 +221,7 @@ registerHooks({ resolve(specifier, context, next) {
     for (const request of f.requests) {
       assert.equal(request.messages.length, 1); assert.equal(request.messages[0].content.filter(block => block.type === 'image').length, 1)
       assert.equal(request.tools, undefined)
-      const text = request.messages[0].content[0].text
+      const text = request.messages[0].content.find(block => block.type === 'text').text
       assert.equal(text.includes('A secret question') && text.includes('B distinct question'), false)
     }
   }))
@@ -399,7 +399,7 @@ registerHooks({ resolve(specifier, context, next) {
     assert.equal(f.counts.read, 1)
     assert.equal(f.counts.fs, 0)
     assert.deepEqual(f.stages, [])
-    assert.equal(result.value.request.attachment.attachmentId, image.attachmentId)
+    assert.equal(result.value.request.attachments[0].attachmentId, image.attachmentId)
   }))
   await check('a bridged text-only model admits image prompts and keeps its native capability', () => using(async f => {
     f.header(A)

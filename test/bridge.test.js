@@ -130,8 +130,9 @@ test('restored and pending path notices prevent repeated notices without caching
   await ask(llm, 'What is the title?')
   await ask(llm, 'What are the axis labels?')
   assert.equal(llm.requests.length, 2)
-  assert.match(llm.requests[0].messages[0].content[0].text, /What is the title\?/)
-  assert.match(llm.requests[1].messages[0].content[0].text, /What are the axis labels\?/)
+  const textOf = request => request.messages[0].content.find(part => part.type === 'text').text
+  assert.match(textOf(llm.requests[0]), /What is the title\?/)
+  assert.match(textOf(llm.requests[1]), /What are the axis labels\?/)
 })
 
 test('path notices use the blueprint connection and offer attachment addresses if unmapped', async () => {
@@ -158,16 +159,41 @@ test('explicit consultation carries only the selected image and concrete questio
   const result = await ask(llm, 'Read the red error message only.')
   assert.equal(result.answer, 'Visible text: HELLO 42')
   assert.equal(result.source, undefined)
-  assert.equal(result.request.attachment.attachmentId, image().attachmentId)
+  assert.equal(result.request.attachments[0].attachmentId, image().attachmentId)
   assert.equal(llm.requests.length, 1)
   const request = llm.requests[0]
   assert.equal(request.messages.length, 1)
-  assert.deepEqual(request.messages[0].content[1], block())
-  assert.match(request.messages[0].content[0].text, /Read the red error message only\./)
+  assert.deepEqual(request.messages[0].content[0], block())
+  assert.match(request.messages[0].content.find(part => part.type === 'text').text, /Read the red error message only\./)
   assert.equal(request.tools, undefined)
   assert.equal(request.sessionId, 'fixture-session')
   assert.equal(request.maxTokens, 8192)
-  assert.match(inspectionContent({ ...result, path: '/fixture.png' })[0].text, /HELLO 42/)
+  assert.match(inspectionContent({ ...result, paths: ['/fixture.png'] })[0].text, /HELLO 42/)
+})
+
+test('several images share one vision request and one prompt', async () => {
+  const llm = fakeLlm()
+  const result = await askImage(llm, [image('fixture-a'), image('fixture-b')], config(), { question: 'Compare both labels.', sessionId: 'fixture-session' })
+  assert.equal(llm.requests.length, 1)
+  const content = llm.requests[0].messages[0].content
+  assert.deepEqual(content.filter(part => part.type === 'image').map(part => part.attachment.attachmentId), ['fixture-a', 'fixture-b'])
+  const text = content.find(part => part.type === 'text').text
+  assert.match(text, /Image 1: 80x60 pixels/)
+  assert.match(text, /Image 2: 80x60 pixels/)
+  assert.match(text, /Compare both labels\./)
+  assert.equal(result.request.attachments.length, 2)
+  assert.match(inspectionContent({ ...result, paths: ['/a.png', '/b.png'] })[0].text, /Files \(2\)/)
+})
+
+test('one consultation refuses more images than the documented cap', async () => {
+  const llm = fakeLlm()
+  const many = Array.from({ length: 9 }, (_unused, index) => image(`fixture-cap-${index}`))
+  await assert.rejects(
+    () => askImage(llm, many, config(), { question: 'Too many images.', sessionId: 'fixture-session' }),
+    /at most 8 images/,
+  )
+  assert.equal(llm.requests.length, 0)
+  assert.equal(llm.prepares, 0)
 })
 
 test('a vision model token override replaces its provider default for that model only', async () => {

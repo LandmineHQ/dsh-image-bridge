@@ -173,18 +173,26 @@ export async function bridgeStep(llm, config, payload, next, createMessage, acce
   if (files.length === 0) return decision
   const message = createMessage({
     source: { kind: HANDLE_SOURCE, form: 'notice', summary: 'Image files available for inspection', files },
-    content: [{ type: 'text', text: 'Image files are available. Their contents have not been inspected. If visual evidence is needed, call inspect_image with the file_path and your specific question. You may ask further questions about the same file.\n'
+    content: [{ type: 'text', text: 'Image files are available. Their contents have not been inspected. If visual evidence is needed, call inspect_image with the file_path and your specific question; file_path accepts one path or an array of paths, so several images can be inspected together in one request. You may ask further questions about the same files.\n'
       + files.map(file => `file_path: ${JSON.stringify(file.path)}; name: ${JSON.stringify(file.name)}`).join('\n') }],
   })
   payload.signal.throwIfAborted()
   return { ...decision, messages: [...decision.messages, message] }
 }
 
+/** Most images one inspection call may send to the vision model. */
+export const MAX_INSPECTION_IMAGES = 8
+
 /** One isolated consultation with the plugin-configured vision assistant. No answer cache. */
-export async function askImage(llm, attachment, config, { sessionId, signal, question }) {
+export async function askImage(llm, attachments, config, { sessionId, signal, question }) {
   if (typeof question !== 'string' || !question.trim()) throw new Error('Supply a non-empty image question.')
   if (question.length > 16000) throw new Error('The image question is too long (maximum 16000 characters).')
   if (!config.vision) throw new Error('Image bridge: select a vision model in the plugin configuration.')
+  // A single consultation carries every requested image so the vision model can
+  // compare them without paying for one request per file.
+  const images = Array.isArray(attachments) ? attachments : [attachments]
+  if (images.length === 0) throw new Error('Supply at least one image to inspect.')
+  if (images.length > MAX_INSPECTION_IMAGES) throw new Error(`Image bridge: at most ${MAX_INSPECTION_IMAGES} images can be inspected in one call.`)
   const timeout = AbortSignal.timeout(config.timeoutMs)
   const combined = AbortSignal.any([signal, timeout].filter(Boolean))
   combined.throwIfAborted()
@@ -197,10 +205,17 @@ export async function askImage(llm, attachment, config, { sessionId, signal, que
     provider: config.vision.provider, model: config.vision.model, maxTokens,
   }, combined), combined)
   if (!supportsImages(prepared)) throw new Error('Image bridge: the selected vision model no longer accepts images. Choose another vision model in the plugin configuration.')
-  const prompt = `Image dimensions: ${attachment.width}x${attachment.height} pixels.\nQuestion: ${question}`
+  const dimensions = images.map((image, index) => `Image ${index + 1}: ${image.width}x${image.height} pixels.`).join('\n')
+  const prompt = `${dimensions}\nQuestion: ${question}`
   const request = {
     ...prepared.config, system: SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image', attachment }] }],
+    messages: [{
+      role: 'user',
+      content: [
+        ...images.map(attachment => ({ type: 'image', attachment })),
+        { type: 'text', text: prompt },
+      ],
+    }],
     purpose: SOURCE, sessionId, signal: combined,
   }
   const iterator = prepared.stream(request)[Symbol.asyncIterator]()
@@ -233,11 +248,15 @@ export async function askImage(llm, attachment, config, { sessionId, signal, que
   const answer = [...text.entries()].sort(([a], [b]) => a - b).map(([, value]) => value).join('\n').trim()
   if (!answer) throw new Error('Image bridge: the vision model returned no visible text.')
   return {
-    question, answer, request: { config: prepared.config, system: SYSTEM_PROMPT, prompt, attachment },
+    question, answer, request: { config: prepared.config, system: SYSTEM_PROMPT, prompt, attachments: images },
     ...usage ? { usage } : {},
   }
 }
 
 export function inspectionContent(result) {
-  return [{ type: 'text', text: `Image inspection via ${result.request.config.provider}/${result.request.config.model}\nFile: ${JSON.stringify(result.path)}\nQuestion: ${result.question}\n\n${result.answer}` }]
+  const paths = Array.isArray(result.paths) ? result.paths : [result.path]
+  const list = paths.length === 1
+    ? `File: ${JSON.stringify(paths[0])}`
+    : `Files (${paths.length}):\n${paths.map((path, index) => `${index + 1}. ${JSON.stringify(path)}`).join('\n')}`
+  return [{ type: 'text', text: `Image inspection via ${result.request.config.provider}/${result.request.config.model}\n${list}\nQuestion: ${result.question}\n\n${result.answer}` }]
 }

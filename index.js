@@ -1,6 +1,6 @@
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import { bridgeStep, modelCatalog, CATALOG_PATH, routeKey, validRoute, selectedRoute, connectionsFor, visionFor, isTextOnly, askImage, inspectionContent, abortable, bridgedModalities, isImagePath } from './bridge.js'
+import { bridgeStep, modelCatalog, CATALOG_PATH, routeKey, validRoute, selectedRoute, connectionsFor, visionFor, isTextOnly, askImage, inspectionContent, abortable, bridgedModalities, isImagePath, MAX_INSPECTION_IMAGES } from './bridge.js'
 import { loadInspectionImage } from './read-image.js'
 
 export const name = 'image-bridge'
@@ -142,22 +142,42 @@ export function apply(ctx, config) {
       const vision = visionFor(values, selection)
       if (typeof args.question !== 'string' || !args.question.trim()) throw new Error('Supply a non-empty image question.')
       if (args.question.length > 16000) throw new Error('The image question is too long (maximum 16000 characters).')
+      const requested = Array.isArray(args.file_path) ? args.file_path : [args.file_path]
+      if (requested.length === 0) throw new Error('Supply at least one image path.')
+      if (requested.length > MAX_INSPECTION_IMAGES) throw new Error(`inspect_image accepts at most ${MAX_INSPECTION_IMAGES} images per call.`)
+      if (!requested.every(path => typeof path === 'string' && path.trim())) throw new Error('file_path must be a non-empty string or an array of non-empty strings.')
       const fs = exec.agent.ctx.get('fs') ?? scope.fs
       const attachments = exec.agent.ctx.get('attachments') ?? scope.attachments
       const directory = exec.agent.ctx.get('workingDirectory') ?? scope.workingDirectory
-      const loaded = await loadInspectionImage(fs, attachments, directory, { ...exec, arguments: args, signal }, accessFor(exec.agent))
-      if (loaded.target) scope.emit('fs/observed', loaded.target, { kind: 'present', version: loaded.version }, exec)
-      const reply = await askImage(nativeLlm, loaded.attachment, { ...values, vision }, { question: args.question, sessionId: exec.agent.id, signal })
+      const access = accessFor(exec.agent)
+      const loaded = []
+      const seen = new Set()
+      for (const address of requested) {
+        const item = await loadInspectionImage(fs, attachments, directory, { ...exec, arguments: args, signal }, access, address)
+        if (item.target) scope.emit('fs/observed', item.target, { kind: 'present', version: item.version }, exec)
+        // The same file may arrive twice through different addresses.
+        if (seen.has(item.attachment.attachmentId)) continue
+        seen.add(item.attachment.attachmentId)
+        loaded.push(item)
+      }
       signal.throwIfAborted()
-      return { ...reply, path: loaded.path }
+      const reply = await askImage(nativeLlm, loaded.map(item => item.attachment), { ...values, vision }, { question: args.question, sessionId: exec.agent.id, signal })
+      signal.throwIfAborted()
+      return { ...reply, paths: loaded.map(item => item.path) }
     })())
     scope.effect(() => generation.hold(scope.tools.register({
       name: 'inspect_image',
-      description: 'Ask the vision assistant connected to this main model in the image bridge blueprint a question about an attached image or local image file. Returns its answer as text. You can ask further questions about the same file.',
+      description: 'Ask the vision assistant connected to this main model in the image bridge blueprint a question about attached images or local image files. Pass one path, or an array of up to 8 paths to inspect them together in a single vision request. Returns its answer as text. You can ask further questions about the same files.',
       parameters: {
         type: 'object', additionalProperties: false,
         properties: {
-          file_path: { type: 'string', description: 'The image file path or attachment address provided in the conversation.' },
+          file_path: {
+            anyOf: [
+              { type: 'string', description: 'One image file path or attachment address provided in the conversation.' },
+              { type: 'array', minItems: 1, maxItems: MAX_INSPECTION_IMAGES, items: { type: 'string' }, description: 'Several image paths or attachment addresses inspected together in one request.' },
+            ],
+            description: 'One image path, or up to 8 image paths to inspect together.',
+          },
           question: { type: 'string', description: 'The specific visual question or inspection task for the vision assistant (up to 16000 characters).' },
         }, required: ['file_path', 'question'],
       },
@@ -165,17 +185,20 @@ export function apply(ctx, config) {
         schema: {
           type: 'object', additionalProperties: false,
           properties: {
-            path: { type: 'string' }, question: { type: 'string' }, answer: { type: 'string' },
+            paths: { type: 'array', items: { type: 'string' } }, question: { type: 'string' }, answer: { type: 'string' },
             request: { type: 'object', additionalProperties: true }, usage: { type: 'object', additionalProperties: true },
-          }, required: ['path', 'question', 'answer', 'request'],
+          }, required: ['paths', 'question', 'answer', 'request'],
         },
         render: (_args, value) => inspectionContent(value),
-        presentationMeta: (_args, value) => ({ path: value.path, imageBridge: { request: value.request, ...value.usage ? { usage: value.usage } : {} } }),
+        presentationMeta: (_args, value) => ({ paths: value.paths, imageBridge: { request: value.request, ...value.usage ? { usage: value.usage } : {} } }),
       },
       timeoutMs: 310000,
       isConcurrencySafe: () => true,
       execute: inspect,
-      presentCall: args => ({ card: 'generic', title: 'Inspect image', kind: 'read', locations: [{ path: args.file_path }] }),
+      presentCall: args => ({
+        card: 'generic', title: 'Inspect image', kind: 'read',
+        locations: (Array.isArray(args.file_path) ? args.file_path : [args.file_path]).map(path => ({ path })),
+      }),
     }, { when: active })))
 
     // Keep the native tool's contract for a bridged text-only route: the bridge owns
@@ -196,7 +219,7 @@ export function apply(ctx, config) {
           .catch(error => { if (signal.aborted) throw error; return undefined })
         const textOnly = info === undefined || isTextOnly(info)
         const guidance = () => {
-          const message = `This model cannot inspect an image through read_image. Call inspect_image with file_path ${JSON.stringify(exec.arguments.file_path)} and a question describing what you want the configured vision assistant to inspect.`
+          const message = `This model cannot inspect an image through read_image. Call inspect_image with file_path ${JSON.stringify(exec.arguments.file_path)} and a question describing what you want the configured vision assistant to inspect. file_path also accepts an array of paths to inspect several images together.`
           return { isError: true, error: { message, info: { name: 'Error', code: 'IMAGE_UNSUPPORTED_MODEL' } }, content: [{ type: 'text', text: message }] }
         }
         if (!textOnly) return await abortable(next, signal)

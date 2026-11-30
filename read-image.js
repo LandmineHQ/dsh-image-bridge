@@ -1,9 +1,8 @@
 import { imageAttachments, imageAddress, abortable, HANDLE_SOURCE } from './bridge.js'
 
 /** Resolve an announced attachment address only against image blocks owned by this session. */
-export async function loadInspectionImage(fs, attachments, workingDirectory, exec, accessOf) {
-  const address = exec.arguments?.file_path
-  if (typeof address !== 'string' || !address.trim()) throw new Error('file_path must be a non-empty string')
+export async function loadInspectionImage(fs, attachments, workingDirectory, exec, accessOf, address = exec.arguments?.file_path) {
+  if (typeof address !== 'string' || !address.trim()) throw new Error('file_path must be a non-empty string or an array of non-empty strings')
   exec.signal.throwIfAborted()
   const history = exec.agent.session.deriveMessages()
   const aliases = new Set(history.filter(message => message.source?.kind === HANDLE_SOURCE)
@@ -19,13 +18,13 @@ export async function loadInspectionImage(fs, attachments, workingDirectory, exe
     return { path: address, attachment: stored.ref }
   }
   if (address.startsWith('attachment:')) throw new Error('This image attachment is not available in the current conversation.')
-  return readLocalImage(fs, attachments, workingDirectory, exec)
+  return readLocalImage(fs, attachments, workingDirectory, exec, address)
 }
 
 /** Read through the caller's composed filesystem; never open host paths directly. */
-export async function readLocalImage(fs, attachments, workingDirectory, exec) {
-  const path = exec.arguments?.file_path
-  if (typeof path !== 'string' || !path.trim()) throw new Error('invalid arguments: file_path must be a non-empty string')
+export async function readLocalImage(fs, attachments, workingDirectory, exec, address = exec.arguments?.file_path) {
+  const path = address
+  if (typeof path !== 'string' || !path.trim()) throw new Error('invalid arguments: file_path must be a non-empty string or an array of non-empty strings')
   const signal = exec.signal
   signal.throwIfAborted()
   const cwd = await abortable(() => workingDirectory.ensure(exec.agent, signal), signal)
