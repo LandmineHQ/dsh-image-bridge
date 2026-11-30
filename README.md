@@ -4,7 +4,7 @@ Connect text-only main models to image-capable vision models. The main model rec
 
 ## Install and configure
 
-In DSH, open **Plugins → Add plugin** and select this directory. Open **Image bridge** (or the row's **Configure** action) to edit the blueprint.
+In DSH, open **Plugins → Add plugin** and select this directory. Open **Image bridge** and edit the blueprint in its configuration section.
 
 1. Configure at least one image-capable model in DSH.
 2. Connect a text-only main model on the left to a vision model on the right by dragging between ports or selecting each port in turn.

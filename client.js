@@ -6,8 +6,7 @@ window.__ModuleLoader__.load({
     const NS = 'settings.imageBridge'
 
     const en = {
-      summary: 'Let selected text-only models ask a configured vision model questions about images through inspect_image.',
-      unavailable: 'Configuration is unavailable on this page. Open Plugins → this bundle → the image bridge row → Configure, and check that the row is loaded.',
+      unavailable: 'The image bridge row is not running on this page. Enable it below, then retry.',
       loadingSettings: 'Loading the current configuration…',
       readOnly: 'This configuration is read-only.',
       enabled: 'Enable image bridge',
@@ -21,6 +20,7 @@ window.__ModuleLoader__.load({
       clearSearch: 'Clear search',
       loadingCatalog: 'Loading the model directory…',
       catalogFailed: 'The model directory could not be loaded. Your configuration and draft have been kept.',
+      hostDisabled: 'The image bridge row is turned off, so the model directory is unavailable. Enable the row below, then retry.',
       catalogHttp: 'The directory request returned HTTP {status}.',
       catalogInvalid: 'The directory response has an unexpected format.',
       catalogNetwork: 'Check the connection and retry.',
@@ -89,8 +89,7 @@ window.__ModuleLoader__.load({
       discard: 'Discard changes',
     }
     const zh = {
-      summary: '让所选纯文本模型通过 inspect_image 向配置的视觉模型提问图片内容。',
-      unavailable: '此页面暂时无法配置。请打开「插件」→ 本插件包 →「图片理解桥接」插件行 →「配置」，并确认该行已加载。',
+      unavailable: '图片理解桥接组件在当前页面未运行。请在下方开启后重试。',
       loadingSettings: '正在读取当前配置…',
       readOnly: '此配置为只读。',
       enabled: '启用图片理解桥接',
@@ -104,6 +103,7 @@ window.__ModuleLoader__.load({
       clearSearch: '清除搜索',
       loadingCatalog: '正在读取模型目录…',
       catalogFailed: '模型目录读取失败，已保留当前配置和草稿。',
+      hostDisabled: '图片理解桥接组件行已关闭，模型目录暂不可用。请在下方开启该行后重试。',
       catalogHttp: '模型目录请求返回 HTTP {status}。',
       catalogInvalid: '模型目录响应格式不符合预期。',
       catalogNetwork: '请检查连接后重试。',
@@ -674,6 +674,8 @@ window.__ModuleLoader__.load({
       const saveDisabled = busy || !dirty || conflict || !validTokens || !validTimeout || visionRequired || duplicateTargets.size > 0
       const data = catalog.data
       const unverified = (model) => catalog.status !== 'ready' || data?.failures.some(failure => failure.provider === model.provider) === true
+      // A turned-off row leaves no Host route, so the directory answers 404.
+      const hostOff = catalog.status === 'error' && catalog.error?.kind === 'http' && catalog.error.status === 404
       const query = search.trim().toLocaleLowerCase()
 
       const change = (update) => {
@@ -742,9 +744,9 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', disabled: catalog.status === 'loading', onClick: catalog.refresh, style: buttonStyle(false, catalog.status === 'loading') }, t(catalog.status === 'error' ? 'retry' : 'refresh')),
           ),
           catalog.status === 'loading' ? h('p', { role: 'status', style: hintStyle }, t('loadingCatalog')) : null,
-          catalog.status === 'error' ? h('div', { role: 'alert', style: { ...hintStyle, color: color.error } },
-            h('p', { style: { margin: '8px 0 0' } }, t('catalogFailed')),
-            h('p', { style: { margin: '4px 0 0' } }, catalog.error?.kind === 'http'
+          catalog.status === 'error' ? h('div', { role: 'alert', style: { ...hintStyle, color: hostOff ? color.warn : color.error } },
+            h('p', { style: { margin: '8px 0 0' } }, t(hostOff ? 'hostDisabled' : 'catalogFailed')),
+            hostOff ? null : h('p', { style: { margin: '4px 0 0' } }, catalog.error?.kind === 'http'
               ? format(t, 'catalogHttp', { status: catalog.error.status }) : t(catalog.error?.kind === 'format' ? 'catalogInvalid' : 'catalogNetwork')),
           ) : null,
           data !== null && data.failures.length > 0 ? h('div', { style: { ...boxStyle, marginTop: '8px' } },
@@ -794,8 +796,7 @@ window.__ModuleLoader__.load({
       const mutate = React.useCallback((ops, revision) => sharedForm.mutate(ops, revision), [sharedForm])
       return h(ImageBridgeForm, { t, form: { state, mutate } })
     }
-    function ImageBridgeCard({ view, t, form, fallbackForm }) {
-      if (view === 'summary') return t('summary')
+    function ImageBridgeCard({ t, form, fallbackForm }) {
       if (form?.state && typeof form.mutate === 'function') return h(ImageBridgeForm, { t, form })
       if (fallbackForm) return h(SharedImageBridgeForm, { t, sharedForm: fallbackForm })
       return h('p', { style: hintStyle }, t('unavailable'))
@@ -806,16 +807,11 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'image-bridge: dictionaries')
         const sharedForm = ctx.configForms.get('image-bridge')
         const faces = () => ({ fallbackForm: sharedForm })
-        const pages = [
-          ['plugins.bundle.config', '@local/dsh-image-bridge'],
-          ['plugins.row.config', '@local/dsh-image-bridge#image-bridge'],
-        ]
-        ctx.effect(() => {
-          const disposers = pages.map(([name, key]) => ctx.slots.inject(name, () => ctx.slots.register({
-            name, key, locale: NS, inject: faces,
-          }, ImageBridgeCard)))
-          return () => { for (const dispose of disposers) dispose() }
-        }, 'image-bridge: configuration pages')
+        // One purpose, one row: the blueprint renders directly as the bundle
+        // configuration. A per-row page would duplicate the same settings.
+        ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config', key: '@local/dsh-image-bridge', locale: NS, inject: faces,
+        }, ImageBridgeCard)), 'image-bridge: bundle configuration')
         ctx.inject(['cordisInspect'], scope => {
           scope.effect(() => scope.cordisInspect.register({
             manifest: {
@@ -837,7 +833,7 @@ window.__ModuleLoader__.load({
                 catalog = { status, error: error instanceof Error ? error.message : String(error) }
               }
               return {
-                version: '1.2.7', catalogUrl: `${url.protocol}//${url.host}${url.pathname}`,
+                version: '1.2.8', catalogUrl: `${url.protocol}//${url.host}${url.pathname}`,
                 form: { status: state.status, writable: state.writable, revision: state.revision ?? null }, catalog,
                 mounted: {
                   blueprints: document.querySelectorAll('[data-image-bridge-blueprint]').length,
