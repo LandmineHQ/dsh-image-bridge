@@ -1,5 +1,7 @@
 import z from '@deepseek-ai/schemastery'
+import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { bridgeStep, modelCatalog, CATALOG_PATH, routeKey, validRoute, selectedRoute, connectionsFor, visionFor, isTextOnly, askImage, inspectionContent, abortable, bridgedModalities, isImagePath, MAX_INSPECTION_IMAGES } from './bridge.js'
 import { loadInspectionImage } from './read-image.js'
 
@@ -52,7 +54,9 @@ export function readConfig(config) {
 /** One live generation per context; a reloaded generation supersedes the previous. */
 function claimGeneration(ctx) {
   // Scoped contexts are distinct objects, so the lease lives on the root context.
-  const host = ctx.root ?? ctx
+  // Cordis 4 exposes it through the `Context.root` symbol; the `root` property is
+  // an injected service slot now and throws without a matching `inject` entry.
+  const host = ctx[Context.root] ?? ctx
   const previous = host[GENERATION]
   const token = { handles: [] }
   Object.defineProperty(host, GENERATION, { value: token, configurable: true, writable: true })
@@ -165,7 +169,47 @@ export function apply(ctx, config) {
       signal.throwIfAborted()
       return { ...reply, paths: loaded.map(item => item.path) }
     })())
-    scope.effect(() => generation.hold(scope.tools.register({
+    // 0.3 replaced step-time tool conditions with per-Agent tool registries: the
+    // definition is registered once in a registry this plugin includes, and each
+    // Agent sees it only while its own route is a bridged text-only model. The
+    // check runs for existing Agents at load and again whenever a Session records
+    // another model selection or request header, so a bridged route is offered the
+    // tool before its next step.
+    const inspectionTools = new AgentToolRegistry()
+    const offered = agent => generation.current()
+      ? track((async () => {
+        try {
+          return await active({ modelSelection: selectionFor(agent), signal: lifetime.signal })
+        } catch {
+          // An unreadable capability must not turn into permission to inspect images.
+          return false
+        }
+      })())
+      : Promise.resolve(false)
+    // One live check per Agent; a newer check discards an older one's answer.
+    const checks = new WeakMap()
+    const syncAgent = agent => {
+      if (!agent) return
+      const latest = {}
+      checks.set(agent, latest)
+      offered(agent).then((visible) => {
+        if (!generation.current() || checks.get(agent) !== latest) return
+        try {
+          inspectionTools.set(agent, visible ? ['inspect_image'] : [])
+        } catch {
+          // The Agent scope went away while the capability check ran.
+        }
+      })
+    }
+    const syncAll = () => {
+      for (const agent of ctx.get('agents')?.list?.() ?? []) syncAgent(agent)
+    }
+    ctx.on('agent/created', payload => syncAgent(payload?.agent ?? payload))
+    ctx.on('session/event', (session, event) => {
+      if (event?.type !== 'model/selection' && event?.type !== 'request/header' && event?.type !== 'agent-preset/selected') return
+      syncAgent(ctx.get('agents')?.get?.(session.id))
+    })
+    scope.effect(() => generation.hold(inspectionTools.register({
       name: 'inspect_image',
       description: 'Ask the vision assistant connected to this main model in the image bridge blueprint a question about attached images or local image files. Pass one path, or an array of up to 8 paths to inspect them together in a single vision request. Returns its answer as text. You can ask further questions about the same files.',
       parameters: {
@@ -199,7 +243,9 @@ export function apply(ctx, config) {
         card: 'generic', title: 'Inspect image', kind: 'read',
         locations: (Array.isArray(args.file_path) ? args.file_path : [args.file_path]).map(path => ({ path })),
       }),
-    }, { when: active })))
+    })))
+    scope.effect(() => generation.hold(scope.tools.include(inspectionTools)))
+    syncAll()
 
     // Keep the native tool's contract for a bridged text-only route: the bridge owns
     // image inspection, so a recognized image path is refused before the native reader

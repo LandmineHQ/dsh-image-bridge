@@ -50,13 +50,15 @@ The plugin uses DSH's configured model providers and attachment services. It doe
 
 ## Development
 
-Compatible with DSH `0.2.2-rc.5`. The package has no third-party runtime dependencies or install scripts. Run the pure tests with:
+Compatible with DSH `0.3.0-rc.1`. The package has no third-party runtime dependencies or install scripts. Run the pure tests with:
 
 ```sh
 node --test --test-isolation=none test/bridge.test.js test/read-image.test.js test/routing.test.js test/state-boundaries.test.js
 ```
 
 `test/dsh-runtime.cjs` and `test/dsh-boundaries.cjs` require the Node runtime and installation directory from a running DSH Desktop environment. They use synthetic providers and do not make paid model requests. See [the boundary review](BOUNDARY_REVIEW.md) for the latest integration coverage and verification limits.
+
+`test/dsh-tools-registry.cjs` verifies per-Agent tool admission against the same environment, which is how DSH 0.3 and later decide whether a model can call `inspect_image`. The two scripts above predate that tool-registry and session-construction API and no longer run; their session-log assertions are kept as a reference for a port.
 
 ## License
 

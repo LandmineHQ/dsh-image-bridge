@@ -60,3 +60,9 @@ node plugins/dsh-image-bridge/test/dsh-runtime.cjs
 ```
 
 安装插件包后，Host 的 `Config.listConfigs` 应显示该包 schema 已加载；只读 Client 诊断 `ImageBridgeUi.getState` 可报告模型目录、表单修订号及蓝图节点计数。
+
+## DSH 0.3 迁移核对（1.4.0）
+
+- 工具准入从 `ctx.tools.register(tool, { when })` 改为 `AgentToolRegistry`：插件只注册一次 `inspect_image`，把注册表 `include` 进自身作用域，再按每个 Agent 的当前路由调用 `set(agent, names)`；`agent/created`、`model/selection`、`request/header` 与 `agent-preset/selected` 都触发重算。新增 `test/dsh-tools-registry.cjs` 在已安装运行时中验证：连线的纯文本路由可见该工具，原生读图路由与未连线路由不可见，记录新的模型选择后随路由回切。
+- Cordis 4 不再提供 `ctx.root` 字符串属性（访问会抛 `cannot get property "root" without inject`），代际租约改用 `ctx[Context.root]`。
+- `test/dsh-runtime.cjs` 与 `test/dsh-boundaries.cjs` 依赖 0.3 已移除的 `ctx.tools.resolve` / `schemas`、`Session.create` 与旧 `ToolExecutionPipeline` 构造形式，本次未移植到新的会话构造与工具步骤 API；其中的会话日志断言仍可作为移植参照。
