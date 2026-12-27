@@ -50,7 +50,7 @@ The plugin uses DSH's configured model providers and attachment services. It doe
 
 ## Development
 
-Compatible with DSH `0.3.0-rc.1`. The package has no third-party runtime dependencies or install scripts. Run the pure tests with:
+Compatible with DSH `0.4.0-rc.1`. The package has no third-party runtime dependencies or install scripts. Run the pure tests with:
 
 ```sh
 node --test --test-isolation=none test/bridge.test.js test/read-image.test.js test/routing.test.js test/state-boundaries.test.js

@@ -66,3 +66,9 @@ node plugins/dsh-image-bridge/test/dsh-runtime.cjs
 - 工具准入从 `ctx.tools.register(tool, { when })` 改为 `AgentToolRegistry`：插件只注册一次 `inspect_image`，把注册表 `include` 进自身作用域，再按每个 Agent 的当前路由调用 `set(agent, names)`；`agent/created`、`model/selection`、`request/header` 与 `agent-preset/selected` 都触发重算。新增 `test/dsh-tools-registry.cjs` 在已安装运行时中验证：连线的纯文本路由可见该工具，原生读图路由与未连线路由不可见，记录新的模型选择后随路由回切。
 - Cordis 4 不再提供 `ctx.root` 字符串属性（访问会抛 `cannot get property "root" without inject`），代际租约改用 `ctx[Context.root]`。
 - `test/dsh-runtime.cjs` 与 `test/dsh-boundaries.cjs` 依赖 0.3 已移除的 `ctx.tools.resolve` / `schemas`、`Session.create` 与旧 `ToolExecutionPipeline` 构造形式，本次未移植到新的会话构造与工具步骤 API；其中的会话日志断言仍可作为移植参照。
+
+## DSH 0.4 迁移核对（1.5.0）
+
+- 对照 0.4.0-rc.1 升级指南逐项核对：`agent/pre-step`、`agent/created`、`session/event` 的事件形状，`AgentToolRegistry` 与 `ctx.tools.include`，`ctx.settings` 的 `describe` / `mutate`，`connection.fetch.register` 的 `requestBody` 契约，以及 `@deepseek-ai/dsh-llm` 的 `createUserMessage`、`resolveImageAttachmentAccess`、`prepareCall` 与流式块形状均未变化，无需源码迁移。
+- `engines.dsh` 提升到 `^0.4.0-rc.1`，peer 依赖对齐 0.4.0-rc.1（Cordis 4.3.0）。
+- 在 0.4.0-rc.1 安装上重跑 `node --test --test-isolation=none test/*.test.js`（51 项）与 `test/dsh-tools-registry.cjs`（全部通过）。
